@@ -4,7 +4,7 @@ A browser tracker for MapleStory Classic EXP. Share the game window and read EXP
 
 **Open the tracker:** https://fuyuk4.github.io/maple-exp-tracker/
 
-**Active potion effects and buffs:** Share the game window and open **Potion tracking → Potions & buffs in use**. The tracker automatically finds framed icons in the top-right row and displays their artwork. New effects are confirmed on two distinct frames. A confirmed effect disappearing on two checks triggers a chime; use the checkbox to mute it or **Test chime** to check audio. Keep the buff row and mini-map header visible. Overlays or unusual HUD layouts can affect recognition. Quickslot stack counts are shown separately below.
+**Active potion effects and buffs:** Share the game window and open **Potion tracking → Potions & buffs in use**. The tracker automatically finds framed icons in the top-right row and displays their artwork. New effects are confirmed on two distinct frames. When a tile blinks, the tracker checks its last position for dimmed artwork and keeps its thumbnail through brief gaps. An expiry chime requires at least three seconds of continuous misses on fresh frames. Use the checkbox to mute it or **Test chime** to check audio. Keep the buff row and mini-map header visible. Overlays or unusual HUD layouts can affect recognition. Quickslot stack counts are shown separately below.
 
 Feedback or bugs? [Contact @dlimms on Discord](https://discord.com/users/106630573862158336).
 

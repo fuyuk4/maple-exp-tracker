@@ -15,30 +15,21 @@
     return {points, y, size};
   }
   function score(frame, ref, x, y) {
+    // Fit a shared brightness multiplier, preserving colour and artwork detail.
+    // A near-black patch must never match every dimmed icon.
+    let dot=0, energy=0;
+    for(const [dx,dy,r,g,b] of ref.points){
+      const p=((y+dy)*frame.width+x+dx)*4, d=frame.data;
+      dot+=r*d[p]+g*d[p+1]+b*d[p+2];energy+=r*r+g*g+b*b;
+    }
+    const gain=Math.max(.42,Math.min(1.9,dot/Math.max(1,energy)));
+    if(dot/Math.max(1,energy)<.34) return Infinity;
     let sum = 0;
     for (const [dx, dy, r, g, b] of ref.points) {
       const i = ((y + dy) * frame.width + x + dx) * 4, d = frame.data;
-      sum += Math.min(100, (Math.abs(d[i]-r) + Math.abs(d[i+1]-g) + Math.abs(d[i+2]-b))/3);
+      sum += Math.min(100, (Math.abs(d[i]-gain*r) + Math.abs(d[i+1]-gain*g) + Math.abs(d[i+2]-gain*b))/(3*gain));
     }
     return sum / ref.points.length;
-  }
-  function find(frame, ref) {
-    let best = Infinity;
-    const pad = Math.ceil(ref.size * .4);
-    for (let x = pad; x < frame.width-pad; x++)
-      best = Math.min(best, score(frame, ref, x, ref.y));
-    return best;
-  }
-  function observe(state, distance) {
-    if (distance < 19) {
-      state.armed = true;
-      state.missing = 0;
-    } else if (distance < 34) state.missing = 0; // ambiguous artwork
-    else if (state.armed && ++state.missing >= 2) {
-      state.armed = false;
-      return true;
-    }
-    return false;
   }
   // Classic status tiles have a light neutral frame on all four edges,
   // with a darker outline. Locate the rightmost tile, then follow its row.
@@ -92,13 +83,28 @@
     return tiles;
   }
   // Match only among detected tiles. One tile can sustain only one effect.
-  function advance(previous, frame, tiles) {
+  function advance(previous, frame, detected, now) {
+    const tiles=detected.slice();
+    // A dim border can break the contiguous row. Recover only *known artwork*
+    // at previously occupied slots; do not enroll scenery as a new buff.
+    for(const s of previous){
+      const t=s.tile;
+      if(tiles.some(a=>Math.abs(a.x-t.x)<t.size/2)) continue;
+      const x=t.x+(t.size>>1), y=t.y+(t.size>>1);
+      if(previous.some(p=>Math.abs(p.ref.size-t.size)<=4 && score(frame,p.ref,x,y)<17))
+        tiles.push(t);
+    }
     const centers=tiles.map(({x,y,size})=>[x+(size>>1),y+(size>>1)]);
     const pairs=[];
     previous.forEach((s,i)=>tiles.forEach((t,j)=>{
       if(Math.abs(s.ref.size-t.size)>4) return;
       const [x,y]=centers[j], d=score(frame,s.ref,x,y);
       if(d<32) pairs.push({i,j,d});
+      // If the artwork fades but the tile outline is still in the same place,
+      // prefer continued occupancy to a false expiry. Artwork matches go first
+      // so that normal row compaction still follows the surviving effects.
+      else if(j<detected.length && Math.abs(s.tile.x-t.x)<=3 &&
+              Math.abs(s.tile.y-t.y)<=3) pairs.push({i,j,d:100});
     }));
     const used=new Set(), matched=new Set(), states=[];
     for(const {i,j} of pairs.sort((a,b)=>a.d-b.d)){
@@ -109,18 +115,23 @@
     let expired=false;
     previous.forEach((s,i)=>{
       if(matched.has(i)||!s.armed) return;
-      if(s.missing>=1) expired=true;
-      else states.push({...s,missing:1,tile:null});
+      // Require continuous evidence: never infer expiry across a suspended tab.
+      const since=s.missing && now-s.lastCheck<=1500 ? s.since : now;
+      const missing=since===now ? 1 : s.missing+1;
+      if(missing>=5 && now-since>=3000) expired=true;
+      else states.push({...s,missing,since,lastCheck:now});
     });
     tiles.forEach((tile,j)=>{
-      if(!used.has(j)) states.push({ref:template(frame,...centers[j],tile.size),armed:false,missing:0,tile});
+      if(!used.has(j) && j<detected.length) states.push({ref:template(frame,...centers[j],tile.size),armed:false,missing:0,tile});
     });
+    // A full row with different-looking artwork is not evidence of a loss.
     return {states,expired};
   }
   function mount({document, window, video, active}) {
     const q = id => document.querySelector("#buff" + id);
     const preview = q("Preview"), status = text => { q("Status").textContent = text; };
     const scratch = document.createElement("canvas"), anchor = document.createElement("canvas");
+    const thumbnails = new WeakMap();
     let watched = [], reference, dims, audio, last, source;
     function reset() {
       watched=[]; last=null; reference=null; preview.hidden=true;
@@ -168,16 +179,21 @@
       const f=crop(scratch,video.videoWidth-w,0,w,Math.min(140,video.videoHeight));
       const tiles=detect(f);
       if(tiles.length && !reference) reference=header().data;
-      const next=advance(watched,f,tiles); watched=next.states;
+      const next=advance(watched,f,tiles,window.performance.now()); watched=next.states;
       if(next.expired && q("Sound").checked && audio?.state==="running") ring();
-      const visible=watched.filter(s=>s.armed && s.tile).map(s=>s.tile).sort((a,b)=>a.x-b.x);
+      const visible=watched.filter(s=>s.armed).sort((a,b)=>a.tile.x-b.tile.x);
       const msg=visible.length ? `${visible.length} active effect${visible.length===1?"":"s"}` : "No active effects detected.";
       if(q("Status").textContent!==msg) status(msg);
       preview.hidden=!visible.length;
       if(!visible.length) return;
       preview.width=visible.length*44; preview.height=40;
       const ctx=preview.getContext("2d");
-      visible.forEach(({x,y,size},i)=>ctx.drawImage(scratch,x,y,size,size,i*44,0,40,40));
+      visible.forEach(({tile:{x,y,size},ref,missing},i)=>{
+        let icon=thumbnails.get(ref);
+        if(!icon){icon=document.createElement("canvas");icon.width=icon.height=40;thumbnails.set(ref,icon);}
+        if(!missing) icon.getContext("2d").drawImage(scratch,x,y,size,size,0,0,40,40);
+        ctx.drawImage(icon,i*44,0);
+      });
     }
     q("Test").addEventListener("click", async () => {
       try { await unlock(); ring(); } catch { status("Could not play sound. Check browser audio permissions."); }
@@ -185,5 +201,5 @@
     const timer=window.setInterval(tick,500);
     return {reset,prepareSound(){unlock().catch(()=>{});}, dispose() {window.clearInterval(timer);reset(); audio?.close();}};
   }
-  return {mount, template, find, observe, detect, advance};
+  return {mount, detect, advance};
 });
