@@ -2,7 +2,9 @@
 
 A browser tracker for MapleStory Classic EXP. Share the game window and read EXP locally every 10 seconds. Each automatic reading uses one frame. A clear reading saves immediately after confidence, EXP/percentage and level-continuity checks. An ambiguous reading gets at most one extra capture after 250 ms, provided the video has advanced. An unresolved reading keeps the last accepted value.
 
-**Open the tracker:** https://dwlim.github.io/maple-exp-tracker/
+**Open the tracker:** https://fuyuk4.github.io/maple-exp-tracker/
+
+**Buff expiry chime:** Share your game window, open **Buff expiry chime**, and click **Capture buff row** while your buffs are visible. Click the center of each icon you want to watch (five or more are supported). Adjust icon size first if your tiles are not about 40 capture pixels wide. Capture again to add icons that appear later. The tracker looks for the selected artwork across the row twice a second; it ignores the central countdown digits and chimes once after two clear misses. Reappearing icons re-arm automatically. Keep the mini-map header visible; recapture after resizing or reconnecting. Selections last for this page session. Similar-looking artwork, fading icons, overlays, and changes in HUD scale can affect recognition.
 
 Feedback or bugs? [Contact @dlimms on Discord](https://discord.com/users/106630573862158336).
 

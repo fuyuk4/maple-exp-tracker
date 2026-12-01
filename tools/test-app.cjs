@@ -1,5 +1,6 @@
 const { spawn, spawnSync } = require("node:child_process");
 const checks = [
+  ["tools/test-buff-alerts.cjs"],
   ["tools/test-build.cjs"],
   ["tools/test-session.cjs"],
   ["tools/test-browser-capture.cjs"],

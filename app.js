@@ -11,6 +11,7 @@
       require("./debug-tools"),
       require("./stream-card"),
       require("./quickslots"),
+      require("./buff-alerts"),
     );
   else
     root.MapleApp = factory(
@@ -24,6 +25,7 @@
       root.MapleDebugTools,
       root.MapleStreamCard,
       root.MapleQuickslots,
+      root.MapleBuffAlerts,
     );
 })(
   typeof window === "undefined" ? globalThis : window,
@@ -38,6 +40,7 @@
     DebugTools,
     StreamCard,
     Quickslots,
+    BuffAlerts,
   ) {
     "use strict";
     function mount({
@@ -135,6 +138,8 @@
         storage,
         getCapture: () => capture,
       });
+      const buffs = BuffAlerts.mount({document, window, video: q("#sharePreview"),
+        active: () => capture?.stream && !session.state.paused});
       capture = Capture.create({
         navigator,
         video: q("#sharePreview"),
@@ -147,7 +152,7 @@
         debug,
         onFrame: items.process,
         onNewSession: () => items.resetSession(),
-        onInvalidate: items.invalidate,
+        onInvalidate: () => { items.invalidate(); buffs.reset(); },
         timers: {
           setTimeout: window.setTimeout.bind(window),
           setInterval: window.setInterval.bind(window),
@@ -264,6 +269,7 @@
         if (capture.stream) capture.stop();
         view.dispose();
         items.dispose();
+        buffs.dispose();
         window.removeEventListener("pagehide", dispose);
       }
       window.addEventListener("pagehide", dispose, { once: true });

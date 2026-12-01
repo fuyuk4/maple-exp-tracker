@@ -25,6 +25,7 @@ const modules = [
   ["QUICKSLOT LAYOUT", "quickslot-layout.js"],
   ["QUICKSLOT ICON", "quickslot-icon.js"],
   ["QUICKSLOTS", "quickslots.js"],
+  ["BUFF ALERTS", "buff-alerts.js"],
   ["APP", "app.js"],
 ];
 
