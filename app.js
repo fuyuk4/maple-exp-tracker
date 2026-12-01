@@ -166,7 +166,7 @@
         if (controlsToggleIcon)
           controlsToggleIcon.textContent = controls.open ? "−" : "+";
       });
-      on("#shareGameBtn", capture.connect);
+      on("#shareGameBtn", () => { buffs.prepareSound(); return capture.connect(); });
       on("#stopSharingBtn", capture.stop);
       on("#readFrame", () => capture.captureFrame(true));
       on("#downloadCurrentFrame", () => capture.downloadCurrentFrame());

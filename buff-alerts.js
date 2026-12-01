@@ -40,14 +40,91 @@
     }
     return false;
   }
+  // Classic status tiles have a light neutral frame on all four edges,
+  // with a darker outline. Locate the rightmost tile, then follow its row.
+  function detect(frame) {
+    const {width:w,height:h,data} = frame;
+    const light = new Uint8Array(w*h);
+    for (let i=0;i<light.length;i++) {
+      const r=data[i*4], g=data[i*4+1], b=data[i*4+2];
+      light[i] = Math.min(r,g,b)>98 && Math.max(r,g,b)-Math.min(r,g,b)<48;
+    }
+    function fit(x,y,s) {
+      if (x<1 || y<1 || x+s>=w || y+s>=h) return 0;
+      const sides=[0,0,0,0], outer=[0,0,0,0], depth=Math.max(2,Math.round(s*.08));
+      for (let k=1;k<=6;k++) {
+        const t=Math.round(s*(.12+k*.105)), a=(y+t)*w+x, b=y*w+x+t;
+        const offsets=[a,a+s-1,b,b+(s-1)*w], steps=[1,-1,w,-w];
+        for(let j=0;j<4;j++){
+          const p=offsets[j], d=steps[j];
+          if (!light[p-d]) outer[j]++;
+          for(let n=0;n<depth;n++) if(light[p+n*d]) {sides[j]++;break;}
+        }
+      }
+      if (Math.min(...sides)<4 || outer.filter(v=>v>=3).length<3) return 0;
+      return sides.reduce((a,b)=>a+b,0)+outer.reduce((a,b)=>a+b,0)*.5;
+    }
+    let best=null, confidence=0;
+    for(let s=16;s<=Math.min(80,h-2);s++)
+      for(let gap=1;gap<=Math.min(28,s*.65);gap++){
+        const x=w-gap-s;
+        for(let y=1;y<=Math.min(50,h-s-1);y++){
+          // Cheap seed: top and right inner bands must both be light.
+          const b=y*w+x+(s>>1), a=(y+(s>>1))*w+x+s-1;
+          if (!(light[b]||light[b+w]||light[b+2*w]) ||
+              !(light[a]||light[a-1]||light[a-2])) continue;
+          const f=fit(x,y,s);
+          if(f>confidence){ confidence=f;best={x,y,size:s}; }
+        }
+      }
+    if (!best || confidence<29) return [];
+    const tiles=[best];
+    while(tiles.length<16){
+      let next=null, val=0;
+      for(let gap=0;gap<=Math.ceil(best.size*.28);gap++){
+        const x=tiles.at(-1).x-best.size-gap;
+        const f=fit(x,best.y,best.size);
+        if(f>val){val=f;next={...best,x};}
+      }
+      if(val<27) break;
+      tiles.push(next);
+    }
+    return tiles;
+  }
+  // Match only among detected tiles. One tile can sustain only one effect.
+  function advance(previous, frame, tiles) {
+    const centers=tiles.map(({x,y,size})=>[x+(size>>1),y+(size>>1)]);
+    const pairs=[];
+    previous.forEach((s,i)=>tiles.forEach((t,j)=>{
+      if(Math.abs(s.ref.size-t.size)>4) return;
+      const [x,y]=centers[j], d=score(frame,s.ref,x,y);
+      if(d<32) pairs.push({i,j,d});
+    }));
+    const used=new Set(), matched=new Set(), states=[];
+    for(const {i,j} of pairs.sort((a,b)=>a.d-b.d)){
+      if(used.has(j)||matched.has(i)) continue;
+      used.add(j);matched.add(i);
+      states.push({...previous[i], armed:true,missing:0,tile:tiles[j]});
+    }
+    let expired=false;
+    previous.forEach((s,i)=>{
+      if(matched.has(i)||!s.armed) return;
+      if(s.missing>=1) expired=true;
+      else states.push({...s,missing:1,tile:null});
+    });
+    tiles.forEach((tile,j)=>{
+      if(!used.has(j)) states.push({ref:template(frame,...centers[j],tile.size),armed:false,missing:0,tile});
+    });
+    return {states,expired};
+  }
   function mount({document, window, video, active}) {
     const q = id => document.querySelector("#buff" + id);
     const preview = q("Preview"), status = text => { q("Status").textContent = text; };
     const scratch = document.createElement("canvas"), anchor = document.createElement("canvas");
-    let watched = [], frozen, reference, dims, timer, audio, last, source;
+    let watched = [], reference, dims, audio, last, source;
     function reset() {
-      watched.forEach(s => { s.armed = false; s.missing = 0; });
-      last = null;
+      watched=[]; last=null; reference=null; preview.hidden=true;
+      status("Waiting for a clear game window.");
     }
     async function unlock() {
       audio ||= new window.AudioContext();
@@ -80,56 +157,33 @@
     }
     function usable() {return active() && video.readyState >= 2 && video.videoWidth >= 100 && video.videoHeight >= 100;}
     function tick() {
-      if (!usable() || source !== video.srcObject || dims !== `${video.videoWidth}:${video.videoHeight}`) {
-        reset(); status("Waiting for the calibrated game window. Capture again after resizing or reconnecting."); return;
-      }
+      if (!usable()) { if(reference || watched.length) reset(); return; }
+      const key=`${video.videoWidth}:${video.videoHeight}`;
+      if(source!==video.srcObject || dims!==key){reset();source=video.srcObject;dims=key;}
       const stamp = video.getVideoPlaybackQuality?.().totalVideoFrames ?? video.currentTime;
       if (stamp === last) return;
       last = stamp;
-      if (!readable()) { reset(); status("Waiting for a clear game HUD."); return; }
-      const f = crop(scratch,video.videoWidth-frozen.width,0,frozen.width,frozen.height);
-      let expired = false;
-      for (const s of watched) if (observe(s,find(f,s.ref))) expired = true;
-      if (expired) ring();
-      status(`${watched.filter(s=>s.armed).length} active / ${watched.length} watched`);
+      if (reference && !readable()) { reset(); return; }
+      const w=Math.min(video.videoWidth,Math.max(600,Math.ceil(video.videoWidth*.35)));
+      const f=crop(scratch,video.videoWidth-w,0,w,Math.min(140,video.videoHeight));
+      const tiles=detect(f);
+      if(tiles.length && !reference) reference=header().data;
+      const next=advance(watched,f,tiles); watched=next.states;
+      if(next.expired && q("Sound").checked && audio?.state==="running") ring();
+      const visible=watched.filter(s=>s.armed && s.tile).map(s=>s.tile).sort((a,b)=>a.x-b.x);
+      const msg=visible.length ? `${visible.length} active effect${visible.length===1?"":"s"}` : "No active effects detected.";
+      if(q("Status").textContent!==msg) status(msg);
+      preview.hidden=!visible.length;
+      if(!visible.length) return;
+      preview.width=visible.length*44; preview.height=40;
+      const ctx=preview.getContext("2d");
+      visible.forEach(({x,y,size},i)=>ctx.drawImage(scratch,x,y,size,size,i*44,0,40,40));
     }
-    function clear() {
-      if (timer != null) window.clearInterval(timer);
-      timer = null; watched = []; frozen = null; preview.hidden = true; reset();
-      status("No buffs selected.");
-    }
-    q("Clear").addEventListener("click", clear);
     q("Test").addEventListener("click", async () => {
       try { await unlock(); ring(); } catch { status("Could not play sound. Check browser audio permissions."); }
     });
-    q("Setup").addEventListener("click", async () => {
-      if (!usable()) return status("Share the game window and resume tracking first.");
-      try { await unlock(); } catch { return status("Allow browser audio before selecting buffs."); }
-      if (!usable()) return;
-      const key = `${video.videoWidth}:${video.videoHeight}`;
-      if (key !== dims || source !== video.srcObject) clear();
-      dims = key; source = video.srcObject; reference = header().data;
-      const w = Math.min(video.videoWidth,Math.max(600,Math.ceil(video.videoWidth*.35)));
-      frozen = crop(preview,video.videoWidth-w,0,w,Math.min(180,video.videoHeight));
-      preview.hidden = false; status("Click the center of each active buff to watch it.");
-    });
-    preview.addEventListener("click", e => {
-      if (!frozen) return;
-      const rect = preview.getBoundingClientRect(), size = Number(q("Size").value);
-      const x = Math.round((e.clientX-rect.left)*frozen.width/rect.width);
-      const y = Math.round((e.clientY-rect.top)*frozen.height/rect.height);
-      const pad = Math.ceil(size*.4);
-      if (!Number.isFinite(size) || size<16 || size>96 || x<pad || y<pad ||
-          x+pad>=frozen.width || y+pad>=frozen.height) return status("Choose a valid size and click inside a complete icon.");
-      if (watched.some(s => score(frozen,s.ref,x,y)<15)) return status("Already watching this artwork.");
-      watched.push({ref:template(frozen,x,y,size),armed:false,missing:0});
-      const ctx = preview.getContext("2d"); ctx.strokeStyle = "#00ffaa";
-      ctx.strokeRect(x-size/2,y-size/2,size,size);
-      status(`Watching ${watched.length} buff(s).`);
-      if (timer == null) timer = window.setInterval(tick,500);
-      tick();
-    });
-    return {reset, dispose() {clear(); audio?.close();}};
+    const timer=window.setInterval(tick,500);
+    return {reset,prepareSound(){unlock().catch(()=>{});}, dispose() {window.clearInterval(timer);reset(); audio?.close();}};
   }
-  return {mount, template, find, observe};
+  return {mount, template, find, observe, detect, advance};
 });

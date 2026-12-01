@@ -31,3 +31,29 @@ assert.equal(update([1,2,5],17),false);
 assert.equal(update([1,2,5],16),true);
 assert.equal(update([1,2,5],15),false);
 console.log("Five buffs, countdown changes, compaction, refresh and grouped expiry passed.");
+const {detect, advance} = require("../buff-alerts");
+function framed(ids,tick){
+  const f=row(ids,tick);
+  ids.forEach((_,slot)=>{
+    for(let y=0;y<40;y++) for(let x=0;x<40;x++){
+      if(Math.min(x,y,39-x,39-y)>1) continue;
+      const i=4*((y+4)*f.width+f.width-(slot+1)*42+x);
+      f.data.fill(195,i,i+3);
+    }
+  });
+  return f;
+}
+let states=[];
+function scan(ids,n) {
+  const f=framed(ids,n), tiles=detect(f);
+  assert.equal(tiles.length,ids.length,"Automatically locates every framed icon");
+  const next=advance(states,f,tiles);states=next.states;
+  return next.expired;
+}
+assert.equal(scan([],0),false);
+for(const t of [18,17]) assert.equal(scan([1,2,3,4,5],t),false);
+assert.equal(states.filter(s=>s.armed).length,5);
+assert.equal(scan([1,2,5],16),false);
+assert.equal(scan([1,2,5],15),true);
+assert.equal(scan([1,2,5],14),false);
+assert.equal(states.filter(s=>s.armed).length,3);
